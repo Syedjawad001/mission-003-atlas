@@ -1,0 +1,50 @@
+{
+  "families": [
+    "Pin Sans"
+  ],
+  "scale": {
+    "heading-1": {
+      "fontFamily": "Pin Sans",
+      "fontSize": "48px / 3rem",
+      "fontWeight": "700",
+      "lineHeight": null,
+      "source": "computed"
+    },
+    "heading-2": {
+      "fontFamily": "Pin Sans",
+      "fontSize": "32px / 2rem",
+      "fontWeight": "600",
+      "lineHeight": null,
+      "source": "computed"
+    },
+    "heading-3": {
+      "fontFamily": "Pin Sans",
+      "fontSize": "24px / 1.5rem",
+      "fontWeight": "600",
+      "lineHeight": null,
+      "source": "computed"
+    },
+    "body": {
+      "fontFamily": "Pin Sans",
+      "fontSize": "16px / 1rem",
+      "fontWeight": "400",
+      "lineHeight": null,
+      "source": "computed"
+    },
+    "caption": {
+      "fontFamily": "Pin Sans",
+      "fontSize": "12px / 0.75rem",
+      "fontWeight": "400",
+      "lineHeight": null,
+      "source": "computed"
+    }
+  },
+  "fontFaces": [],
+  "rules": {
+    "maxSizesPerScreen": 4,
+    "headingWeightRange": "600-700",
+    "bodyWeight": 400,
+    "lineHeightBody": 1.5,
+    "lineHeightHeading": 1.2
+  }
+}
