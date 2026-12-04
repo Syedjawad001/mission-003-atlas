@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Local data: SQLite database, uploaded images, cached thumbnails
+app/data/
+data/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Runtime and temporary files
+*.log
+nohup.out
+
+# Screenshots and scratch output
+atlas-running.png
+*.tmp
+
+# Pinterest research screenshots: large extraction artifacts, never committed
+mission-003-atlas-pinterest/atlas-pinterest-design/screenshots/
+mission-003-atlas-pinterest-ultra/atlas-pinterest-ultra-design/screenshots/
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

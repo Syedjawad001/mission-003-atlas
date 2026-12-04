@@ -1,0 +1,24 @@
+{
+  "name": "atlas",
+  "version": "1.0.0",
+  "description": "ATLAS: an AI-powered visual research and discovery workspace",
+  "scripts": {
+    "test": "npm run test:ai && npm run test:ai-ui && npm run test:e2e",
+    "start": "node --no-warnings server/index.js",
+    "dev": "node --no-warnings --watch server/index.js",
+    "test:e2e": "node tests/e2e.cjs",
+    "test:ai": "node --no-warnings tests/ai-contract.mjs",
+    "test:ai-ui": "node tests/ai-ui.cjs"
+  },
+  "license": "UNLICENSED",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "express": "^4.22.3",
+    "multer": "^2.5.0"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}
