@@ -3,9 +3,12 @@ export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const plural = (n, w, p) => `${n} ${n === 1 ? w : (p || w + 's')}`;
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto', style: 'short' });
+const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 export function ago(t) {
-  const d = Date.now() - t; if (d < 6e4) return 'just now'; if (d < 36e5) return `${Math.round(d / 6e4)} min ago`;
-  if (d < 864e5) return `${Math.round(d / 36e5)} h ago`; const n = Math.round(d / 864e5); return n < 30 ? `${n} day${n > 1 ? 's' : ''} ago` : new Date(t).toLocaleDateString();
+  const d = Date.now() - t; if (d < 6e4) return 'just now';
+  if (d < 36e5) return rtf.format(-Math.round(d / 6e4), 'minute'); if (d < 864e5) return rtf.format(-Math.round(d / 36e5), 'hour');
+  const n = Math.round(d / 864e5); return n < 30 ? rtf.format(-n, 'day') : dtf.format(t);
 }
 
 // ---------- API ----------
@@ -31,8 +34,11 @@ let renderFn = () => {};
 export const onRender = (fn) => { renderFn = fn; };
 export function go(path, { replace = false } = {}) {
   if (path === location.pathname + location.search) return render();
-  history[replace ? 'replaceState' : 'pushState'](null, '', path);
-  dismissToasts(); closeOverlay(); render(); window.scrollTo(0, 0);
+  if (popPending) { pendingGo = [path, { replace }]; return; } // a drawer's history entry is still being removed; navigate after it
+  // Leaving from inside a drawer replaces the drawer's history entry, so Back returns to the page beneath it.
+  const viaOverlay = overlayHistory; overlayHistory = false;
+  history[replace || viaOverlay ? 'replaceState' : 'pushState'](null, '', path);
+  closeOverlay(); render(); window.scrollTo(0, 0); // toasts stay: an Undo must survive navigation
 }
 export function render() { renderFn(); }
 export function route() {
@@ -45,7 +51,13 @@ document.addEventListener('click', (e) => {
   const href = a.getAttribute('href'); if (!href.startsWith('/') || href.startsWith('/api/')) return;
   e.preventDefault(); go(href);
 });
-window.addEventListener('popstate', () => { closeOverlay(); render(); });
+// Overlays opened with { history: true } (the detail drawer) add a history entry, so Back closes them instead of leaving the page.
+let overlayHistory = false, popPending = false, pendingGo = null;
+window.addEventListener('popstate', () => {
+  if (popPending) { popPending = false; const g = pendingGo; pendingGo = null; if (g) go(...g); return; } // our own history.back()
+  if (overlayHistory) { overlayHistory = false; closeOverlay(); return; } // Back while a drawer is open: close it, stay on the page
+  closeOverlay(); render();
+});
 
 // ---------- icons ----------
 const IC = {
@@ -65,6 +77,9 @@ const IC = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
   filter: '<path d="M4 5h16l-6 8v6l-4-2v-4z"/>', compass: '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>',
 };
+// The ATLAS symbol (red circle with the white ribbon). Decorative wherever it sits next to the ATLAS name or inside
+// a link that is already named, so its alt text is empty.
+export const logoMark = (s = 30) => `<img class="brand-mark" src="/logo-symbol.svg" alt="" width="${s}" height="${s}" decoding="async">`;
 export const ic = (n, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ''}</svg>`;
 
 // ---------- actions (event delegation) ----------
@@ -80,86 +95,215 @@ document.addEventListener('submit', (e) => {
   e.preventDefault(); const fn = actions[f.dataset.submit]; if (fn) fn(Object.fromEntries(new FormData(f)), f, e);
 });
 document.addEventListener('change', (e) => { const el = e.target.closest('[data-change]'); if (el && actions[el.dataset.change]) actions[el.dataset.change](el.dataset, el, e); });
+// Safety net: any non-native element exposed as a button must also respond to Enter and Space.
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[role="button"]:not(button):not(a)')) { e.preventDefault(); e.target.click(); }
+});
+
+// ---------- focus helpers ----------
+// The app re-renders by replacing markup, so elements are found again by a stable key built from their id or data attributes.
+const KEY_ATTRS = ['act', 'change', 'pid', 'id', 'k', 'v', 'c', 'q', 'sid', 'd', 'kind', 'pick', 'new', 'sec'];
+export function focusKey(el) {
+  if (!el || el === document.body || !el.isConnected || !el.tagName) return null;
+  const tag = el.tagName.toLowerCase(); let sel = null;
+  if (el.id) sel = '#' + CSS.escape(el.id);
+  else {
+    const attrs = KEY_ATTRS.filter(a => el.dataset?.[a] !== undefined).map(a => `[data-${a}="${CSS.escape(el.dataset[a])}"]`).join('');
+    if (attrs) sel = tag + attrs;
+    else if (tag === 'a' && el.getAttribute('href')) sel = `a[href="${CSS.escape(el.getAttribute('href'))}"]`;
+    else if (el.name) sel = `${tag}[name="${CSS.escape(el.name)}"]`;
+  }
+  return sel ? { sel, index: Math.max(0, $$(sel).indexOf(el)) } : null;
+}
+export function findByKey(key) { if (!key) return null; const all = $$(key.sel); return all[key.index] || all[0] || null; }
+export function focusEl(el) { if (!el?.focus) return false; el.focus({ preventScroll: true }); return document.activeElement === el; }
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+export const focusables = (box) => $$(FOCUSABLE, box).filter(el => el.getClientRects().length && !el.closest('[hidden], [inert]'));
+// Move focus to the page's main heading (used by the skip link and after navigation).
+export function focusMain() {
+  const h = $('#content h1') || $('#content'); if (!h) return;
+  if (!h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1');
+  focusEl(h);
+}
+
+// ---------- screen-reader announcements ----------
+// For changes that have no visible text of their own (a board move, a result count after filtering).
+let announceTimer;
+export function announce(msg) {
+  const el = $('#announcer'); if (!el) return;
+  el.textContent = ''; clearTimeout(announceTimer); announceTimer = setTimeout(() => { el.textContent = msg; }, 60);
+}
 
 // ---------- busy buttons ----------
 export async function busy(el, fn) {
   if (el?.classList?.contains('busy')) return;
-  const html = el?.innerHTML; if (el) { el.classList.add('busy'); el.innerHTML = `<span class="spin"></span>${el.dataset.busy ? esc(el.dataset.busy) : ''}`; }
-  try { return await fn(); } finally { if (el && el.isConnected) { el.classList.remove('busy'); el.innerHTML = html; } }
+  const html = el?.innerHTML; if (el) { el.classList.add('busy'); el.setAttribute('aria-busy', 'true'); el.innerHTML = `<span class="spin" aria-hidden="true"></span>${el.dataset.busy ? esc(el.dataset.busy) : '<span class="sr">Working…</span>'}`; }
+  try { return await fn(); } finally { if (el && el.isConnected) { el.classList.remove('busy'); el.removeAttribute('aria-busy'); el.innerHTML = html; } }
 }
 
 // ---------- toasts ----------
+// Toasts with an action (Undo, Open) stay longer, pause while hovered or focused, and survive navigation.
+// The most recent Undo is also available from the keyboard with Cmd/Ctrl+Z (outside text fields).
 let toastId = 0;
-export function toast(msg, { actions: acts = [], error = false, ms = 6000 } = {}) {
-  const id = 't' + (++toastId); const box = $('#toasts');
-  const el = document.createElement('div'); el.className = 'toast' + (error ? ' err' : ''); el.id = id;
-  el.innerHTML = `<div class="grow">${esc(msg)}</div>${acts.map((a, i) => `<button data-i="${i}">${esc(a.label)}</button>`).join('')}<button aria-label="Dismiss" data-close>${ic('x', 16)}</button>`;
-  el.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.i) acts[b.dataset.i].fn(); el.remove(); });
-  box.appendChild(el); while (box.children.length > 3) box.firstChild.remove();
-  setTimeout(() => el.remove(), ms);
+export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+function leaveToast(el) {
+  if (!el.isConnected || el.classList.contains('leaving')) return;
+  if (reducedMotion()) return el.remove();
+  el.classList.add('leaving'); setTimeout(() => el.remove(), 180);
 }
+// `key`: a toast with the same key replaces the previous one instead of stacking (e.g. several saves in a row
+// show one current "Saved to …" message, whose Undo applies to the latest save).
+export function toast(msg, { actions: acts = [], error = false, ms = acts.length ? 10000 : 5000, key = null } = {}) {
+  const id = 't' + (++toastId); const box = $('#toasts');
+  if (key) $$('.toast', box).filter(t => t.dataset.key === key).forEach(t => t.remove());
+  const el = document.createElement('div'); el.className = 'toast' + (error ? ' err' : ''); el.id = id; if (key) el.dataset.key = key;
+  const undo = acts.findIndex(a => a.label === 'Undo');
+  el.innerHTML = `<div class="grow">${esc(msg)}${undo >= 0 ? `<span class="sr"> Press ${MAC ? 'Command' : 'Control'} Z to undo.</span>` : ''}</div>${acts.map((a, i) => `<button data-i="${i}" ${i === undo ? `aria-keyshortcuts="${MAC ? 'Meta+Z' : 'Control+Z'}"` : ''}>${esc(a.label)}</button>`).join('')}<button aria-label="Dismiss" data-close>${ic('x', 16)}</button>`;
+  let left = ms, started = Date.now(), timer = null, paused = false;
+  const close = () => { clearTimeout(timer); leaveToast(el); };
+  const pause = () => { if (paused) return; paused = true; clearTimeout(timer); left -= Date.now() - started; };
+  const resume = () => { if (!paused) return; paused = false; started = Date.now(); timer = setTimeout(close, Math.max(left, 2000)); };
+  el.addEventListener('mouseenter', pause); el.addEventListener('mouseleave', () => { if (!el.contains(document.activeElement)) resume(); });
+  el.addEventListener('focusin', pause); el.addEventListener('focusout', (e) => { if (!el.contains(e.relatedTarget) && !el.matches(':hover')) resume(); });
+  el.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.i) acts[b.dataset.i].fn(); close(); });
+  if (undo >= 0) el.undo = () => { acts[undo].fn(); close(); };
+  box.appendChild(el); while (box.children.length > 3) box.firstChild.remove();
+  timer = setTimeout(close, ms);
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() !== 'z' || e.shiftKey || e.altKey || !(MAC ? e.metaKey : e.ctrlKey) || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  const t = $$('#toasts .toast:not(.leaving)').reverse().find(x => x.undo); if (t) { e.preventDefault(); t.undo(); }
+});
 export const toastErr = (e) => toast(e?.message || 'Something went wrong.', { error: true });
 export function dismissToasts() { $('#toasts').innerHTML = ''; }
 
 // ---------- overlays: modal, drawer, menu ----------
-let overlayClose = null;
-export function openOverlay(html, { onClose, cls = 'scrim' } = {}) {
-  closeOverlay(true);
-  const o = $('#overlay'); o.innerHTML = html; overlayClose = onClose || null;
-  const first = o.querySelector('[autofocus]') || o.querySelector('input,textarea,button:not([data-close])');
-  setTimeout(() => first?.focus(), 30);
+// While a dialog, drawer or mobile sheet is open, the page behind doesn't scroll.
+const syncScrollLock = () => document.documentElement.classList.toggle('scroll-lock', !!($('#overlay')?.innerHTML || menuEl?.classList.contains('sheet')));
+// Closing plays a short reverse of the opening motion on a detached copy, so the real overlay is gone immediately
+// (focus, ids and inert state are cleaned up at once) while the eye still sees where it went.
+function exitCopy(nodes, cls) {
+  if (reducedMotion() || !nodes.length) return;
+  const ghost = document.createElement('div'); ghost.className = cls; ghost.setAttribute('aria-hidden', 'true'); ghost.inert = true;
+  ghost.append(...nodes); $$('[id]', ghost).forEach(n => n.removeAttribute('id'));
+  document.body.append(ghost); setTimeout(() => ghost.remove(), 220);
 }
-export function closeOverlay(silent) { const o = $('#overlay'); if (!o || !o.innerHTML) return; o.innerHTML = ''; const fn = overlayClose; overlayClose = null; if (!silent && fn) fn(); }
+// Focus: the page behind an overlay is made inert, Tab is kept inside the dialog, and focus returns to the trigger on close.
+let overlayClose = null, overlayReturn = null, overlayGen = 0;
+export function openOverlay(html, { onClose, history: withHistory = false } = {}) {
+  const o = $('#overlay'); const active = document.activeElement;
+  // Opening one overlay from inside another (e.g. a picker from the detail drawer) keeps the original trigger.
+  if (!(o.innerHTML && o.contains(active) && overlayReturn)) {
+    const t = active?.closest?.('.menu') ? menuAnchor : active;
+    overlayReturn = t && t !== document.body ? { el: t, key: focusKey(t) } : null;
+  }
+  closeOverlay(true, { keepReturn: true });
+  o.innerHTML = html; overlayClose = onClose || null;
+  if (withHistory && !overlayHistory) { history.pushState({ atlasOverlay: true }, '', location.href); overlayHistory = true; }
+  const root = $('#root'); if (root) root.inert = true; syncScrollLock();
+  const gen = ++overlayGen;
+  setTimeout(() => {
+    if (gen !== overlayGen || !o.innerHTML) return;
+    const dlg = o.querySelector('[role="dialog"]'); const body = o.querySelector('.modal-b');
+    // Default focus: an explicit [autofocus], else the first field or safe button in the body, else the dialog itself.
+    const first = o.querySelector('[autofocus]') || (body && focusables(body).find(el => el.matches('input, textarea, select, button:not([data-close]):not(.danger)')));
+    focusEl(first || dlg);
+  }, 30);
+}
+export function closeOverlay(silent, { keepReturn = false } = {}) {
+  const o = $('#overlay'); if (!o || !o.innerHTML) return;
+  if (!keepReturn) exitCopy([...o.childNodes], 'overlay-exit');
+  o.innerHTML = ''; const root = $('#root'); if (root) root.inert = false; syncScrollLock();
+  const fn = overlayClose; overlayClose = null;
+  // Closed from the page (not by Back): remove the drawer's history entry so Back doesn't land on a duplicate of this page.
+  if (overlayHistory && !keepReturn) { overlayHistory = false; popPending = true; history.back(); }
+  if (!keepReturn) { const r = overlayReturn; overlayReturn = null; if (r) focusEl(r.el?.isConnected ? r.el : findByKey(r.key)); }
+  if (!silent && fn) fn();
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || menuEl) return; const o = $('#overlay'); if (!o?.innerHTML) return;
+  const dlg = o.querySelector('[role="dialog"]') || o; const f = focusables(dlg); const a = document.activeElement;
+  if (!f.length) { e.preventDefault(); return; }
+  const first = f[0], last = f[f.length - 1];
+  if (e.shiftKey && (a === first || a === dlg || !dlg.contains(a))) { e.preventDefault(); focusEl(last); }
+  else if (!e.shiftKey && (a === last || a === dlg || !dlg.contains(a))) { e.preventDefault(); focusEl(first); }
+});
 export function modal({ title, body, foot = '', wide = false, onClose }) {
-  openOverlay(`<div class="scrim" data-scrim><div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
-    <div class="modal-h"><h2>${esc(title)}</h2><button class="btn ghost sm icon" data-close aria-label="Close">${ic('x', 18)}</button></div>
+  openOverlay(`<div class="scrim" data-scrim><div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="modal-title" tabindex="-1">
+    <div class="modal-h"><h2 id="modal-title">${esc(title)}</h2><button class="btn ghost sm icon" data-close aria-label="Close">${ic('x', 18)}</button></div>
     <div class="modal-b">${body}</div>${foot ? `<div class="modal-f">${foot}</div>` : ''}</div></div>`, { onClose });
 }
 document.addEventListener('mousedown', (e) => {
   if (e.target.matches('[data-scrim]')) closeOverlay();
-  const m = $('.menu'); if (m && !m.contains(e.target) && !e.target.closest('[data-menu-anchor]')) closeMenu();
+  if (menuEl && !menuEl.contains(e.target) && !e.target.closest('[data-menu-anchor]')) closeMenu(); // the live menu, not a closing copy
 });
 document.addEventListener('click', (e) => { if (e.target.closest('[data-close]') && e.target.closest('#overlay')) closeOverlay(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if ($('.menu')) closeMenu(); else closeOverlay(); } });
-export function confirmDialog({ title, body, ok = 'Confirm', danger = false }) {
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (menuEl) closeMenu(); else closeOverlay(); } });
+// Destructive confirmations default focus to Cancel, so a stray Enter or Space can't delete anything.
+export function confirmDialog({ title, body, ok = 'Confirm', danger = false, focus = danger ? 'cancel' : 'ok' }) {
   return new Promise((resolve) => {
     let done = false; const fin = (v) => { if (done) return; done = true; resolve(v); };
-    modal({ title, body: `<div class="muted">${body}</div>`, foot: `<button class="btn" data-close>Cancel</button><button class="btn ${danger ? 'danger solid' : 'primary'}" id="cfm-ok">${esc(ok)}</button>`, onClose: () => fin(false) });
+    modal({ title, body: `<div class="muted">${body}</div>`, foot: `<button class="btn" data-close ${focus === 'cancel' ? 'autofocus' : ''}>Cancel</button><button class="btn ${danger ? 'danger solid' : 'primary'}" id="cfm-ok" ${focus === 'cancel' ? '' : 'autofocus'}>${esc(ok)}</button>`, onClose: () => fin(false) });
     $('#cfm-ok').addEventListener('click', () => { fin(true); closeOverlay(true); });
   });
 }
 export function promptDialog({ title, label, value = '', ok = 'Save', placeholder = '', multiline = false }) {
   return new Promise((resolve) => {
     let done = false; const fin = (v) => { if (done) return; done = true; resolve(v); };
-    modal({ title, body: `<form id="pd-form" class="field"><label for="pd-in">${esc(label)}</label>${multiline ? `<textarea class="textarea" id="pd-in" placeholder="${esc(placeholder)}" autofocus>${esc(value)}</textarea>` : `<input class="input" id="pd-in" value="${esc(value)}" placeholder="${esc(placeholder)}" autofocus maxlength="200">`}</form>`,
+    modal({ title, body: `<form id="pd-form" class="field" novalidate><label for="pd-in">${esc(label)}</label>${multiline ? `<textarea class="textarea" id="pd-in" placeholder="${esc(placeholder)}" autofocus aria-describedby="pd-err">${esc(value)}</textarea>` : `<input class="input" id="pd-in" value="${esc(value)}" placeholder="${esc(placeholder)}" autofocus maxlength="200" autocomplete="off" aria-describedby="pd-err">`}<span class="err-text" id="pd-err" role="alert"></span></form>`,
       foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" form="pd-form">${esc(ok)}</button>`, onClose: () => fin(null) });
-    $('#pd-form').addEventListener('submit', (e) => { e.preventDefault(); const v = $('#pd-in').value.trim(); if (!v) return; fin(v); closeOverlay(true); });
+    $('#pd-form').addEventListener('submit', (e) => { e.preventDefault(); const inp = $('#pd-in'); const v = inp.value.trim();
+      if (!v) { inp.setAttribute('aria-invalid', 'true'); inp.closest('.field').classList.add('error'); $('#pd-err').textContent = `${label.replace(/\s*\(.*\)$/, '')} can't be empty.`; inp.focus(); return; }
+      fin(v); closeOverlay(true); });
   });
 }
 
-let menuEl = null;
+let menuEl = null, menuAnchor = null;
 export function openMenu(anchor, html) {
-  closeMenu();
+  closeMenu(false);
   menuEl = document.createElement('div'); menuEl.className = 'menu'; menuEl.setAttribute('role', 'menu'); menuEl.innerHTML = html;
+  const name = anchor?.getAttribute('aria-label') || anchor?.textContent.trim(); if (name) menuEl.setAttribute('aria-label', name);
+  $$('.mi', menuEl).forEach(m => { m.setAttribute('role', 'menuitem'); m.tabIndex = -1; });
+  $$('.msep', menuEl).forEach(s => s.setAttribute('role', 'separator'));
+  menuAnchor = anchor || null; menuAnchor?.setAttribute('aria-expanded', 'true');
+  menuEl.addEventListener('keydown', menuKeys);
   document.body.appendChild(menuEl);
   const mobile = innerWidth <= 720;
-  if (mobile) menuEl.classList.add('sheet');
+  if (mobile) { menuEl.classList.add('sheet'); const sc = document.createElement('div'); sc.className = 'menu-scrim'; sc.setAttribute('aria-hidden', 'true'); document.body.insertBefore(sc, menuEl); syncScrollLock(); }
   else {
     const r = anchor.getBoundingClientRect(); const mw = menuEl.offsetWidth, mh = menuEl.offsetHeight;
     let left = Math.min(r.left, innerWidth - mw - 12); let top = r.bottom + 6; if (top + mh > innerHeight - 12) top = Math.max(12, r.top - mh - 6);
     menuEl.style.left = Math.max(12, left) + 'px'; menuEl.style.top = top + 'px';
   }
   menuEl.addEventListener('click', (e) => { if (e.target.closest('.mi')) setTimeout(closeMenu, 0); });
-  menuEl.querySelector('.mi')?.focus();
+  focusEl(menuEl.querySelector('.mi'));
 }
-export function closeMenu() { menuEl?.remove(); menuEl = null; }
+// Arrow keys move between items; Tab closes the menu and continues from its trigger.
+function menuKeys(e) {
+  const items = $$('.mi', menuEl); const i = items.indexOf(document.activeElement); const n = items.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); focusEl(items[i < 0 ? (e.key === 'ArrowDown' ? 0 : n - 1) : (i + (e.key === 'ArrowDown' ? 1 : -1) + n) % n]); }
+  else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); focusEl(items[e.key === 'Home' ? 0 : n - 1]); }
+  else if (e.key === ' ' && document.activeElement?.tagName === 'A') { e.preventDefault(); document.activeElement.click(); }
+  else if (e.key === 'Tab') closeMenu();
+}
+export function closeMenu(restore = true) {
+  if (!menuEl) return;
+  const hadFocus = menuEl.contains(document.activeElement) || document.activeElement === document.body;
+  const el = menuEl; menuEl = null; // cleared first, so the scroll lock and handlers see the menu as closed
+  $$('.menu-scrim').forEach(x => x.remove()); exitCopy([el], 'menu-exit'); el.remove(); const a = menuAnchor; menuAnchor = null; syncScrollLock();
+  a?.setAttribute('aria-expanded', 'false');
+  if (restore && hadFocus && a?.isConnected) focusEl(a);
+}
 
 // ---------- images ----------
 export const img = (src, alt = '', attrs = '') => `<img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" decoding="async" ${attrs}>`;
 document.addEventListener('error', (e) => {
   const t = e.target; if (t.tagName !== 'IMG' || t.dataset.failed) return;
-  t.dataset.failed = '1'; t.removeAttribute('src'); t.style.minHeight = '120px';
-  t.alt = t.alt || 'Image unavailable'; t.closest('.tile')?.classList.add('img-failed');
+  // Keep the reserved box (no layout jump) and show a clear "unavailable" state instead of a broken-image icon.
+  t.dataset.failed = '1'; t.removeAttribute('src'); t.removeAttribute('srcset');
+  t.alt = t.alt ? `${t.alt} (image unavailable)` : 'Image unavailable';
+  (t.closest('.tile, .mitem, .thumb, .pi, .mosaic > div, .catart, .qt') || t.parentElement)?.classList.add('img-failed');
 }, true);
 
 // Dominant colours from an image (same-origin), as hex strings.

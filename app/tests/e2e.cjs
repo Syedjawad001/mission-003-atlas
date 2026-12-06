@@ -114,7 +114,8 @@ async function main() {
     await page.click('.masonry .tile >> nth=8 >> .savebtn'); await page.waitForSelector('text=New collection');
     await page.click('.modal button:has-text("New collection")'); await page.fill('#pick-in', 'Ceramics'); await page.click('button:has-text("Create and save")');
     await page.waitForSelector('.toast:has-text("Ceramics")'); ok('save to a new collection from Explore', true);
-    await page.click('nav.rail >> text=Collections'); await page.click('text=Ceramics'); await page.waitForSelector('.masonry .tile');
+    // Toasts now survive navigation, so the card is targeted explicitly (the "Ceramics" toast may still be showing).
+    await page.click('nav.rail >> text=Collections'); await page.click('.pcard:has-text("Ceramics")'); await page.waitForSelector('.masonry .tile');
     ok('collection holds the saved image', (await page.$$('.masonry .tile')).length === 1); await shot('collection');
 
     // 11. Workspace search

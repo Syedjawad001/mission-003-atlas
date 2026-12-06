@@ -21,15 +21,15 @@ export async function verifyPassword(pw, stored) {
 
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 
-export function createSession(res, userId) {
+export async function createSession(res, userId) {
   const token = crypto.randomBytes(32).toString('base64url');
   const exp = now() + config.sessionDays * 864e5;
-  run('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?,?,?,?)', sha(token), userId, exp, now());
+  await run('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?,?,?,?)', sha(token), userId, exp, now());
   res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: config.production, maxAge: config.sessionDays * 864e5, path: '/' });
 }
-export function destroySession(req, res) {
+export async function destroySession(req, res) {
   const t = readCookie(req);
-  if (t) run('DELETE FROM sessions WHERE token_hash = ?', sha(t));
+  if (t) await run('DELETE FROM sessions WHERE token_hash = ?', sha(t));
   res.clearCookie(COOKIE, { path: '/' });
 }
 function readCookie(req) {
@@ -45,14 +45,17 @@ export function publicUser(u) {
 }
 
 // Attaches req.user when a valid session cookie is present.
-export function loadUser(req, _res, next) {
-  const t = readCookie(req);
-  if (t) {
-    const s = one('SELECT * FROM sessions WHERE token_hash = ?', sha(t));
-    if (s && s.expires_at > now()) req.user = one('SELECT * FROM users WHERE id = ?', s.user_id);
-    else if (s) run('DELETE FROM sessions WHERE token_hash = ?', sha(t));
-  }
-  next();
+// Sessions live in the database, so any server instance can verify them.
+export async function loadUser(req, _res, next) {
+  try {
+    const t = readCookie(req);
+    if (t) {
+      const s = await one('SELECT * FROM sessions WHERE token_hash = ?', sha(t));
+      if (s && s.expires_at > now()) req.user = await one('SELECT * FROM users WHERE id = ?', s.user_id);
+      else if (s) await run('DELETE FROM sessions WHERE token_hash = ?', sha(t));
+    }
+    next();
+  } catch (e) { next(e); }
 }
 export function requireUser(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Please sign in to continue.' });
@@ -65,7 +68,7 @@ export function requireAppHeader(req, res, next) {
   next();
 }
 
-// Simple in-memory limiter for sign-in attempts.
+// Simple in-memory limiter for sign-in attempts (per server instance).
 const attempts = new Map();
 export function limitAuth(req, res, next) {
   const key = (req.ip || '') + '|' + String(req.body?.email || '').toLowerCase();

@@ -7,23 +7,27 @@ export const sourceBadge = (r, cls = '') => r.source === 'upload'
   : `<span class="badge ${cls}">${ic('image', 12)} ${esc(r.providerName || providerName())}</span>`;
 
 // ---------- image tiles ----------
-export function resultTile(r, { saveLabel = 'Save', saved = false, project = null } = {}) {
-  const ratio = r.width && r.height ? `style="aspect-ratio:${r.width}/${r.height}"` : '';
-  return `<div class="tile" data-act="openResult" data-pid="${esc(r.providerId)}" tabindex="0" role="button" aria-label="${esc(r.title)}">
-    ${img(r.thumb, r.title, ratio)}<div class="ov"></div><div class="tl">${esc(r.title)}</div>
+// A tile is a plain container: the image is a native <button> that opens details, and Save sits beside it (never nested).
+// Tiles reserve their space from the image's aspect ratio (4:3 when unknown), so nothing shifts as images load.
+const shape = (r) => (r.width && r.height ? { ar: `${r.width}/${r.height}`, ratio: r.height / r.width } : { ar: '4/3', ratio: 0.75 });
+export function resultTile(r, { saveLabel = 'Save', saved = false, project = null, eager = false } = {}) {
+  const { ar, ratio: k } = shape(r); const ratio = `style="aspect-ratio:${ar}"` + (eager ? ' loading="eager" fetchpriority="high"' : '');
+  return `<div class="tile" data-ratio="${k.toFixed(4)}">
+    <button type="button" class="tile-open" data-act="openResult" data-pid="${esc(r.providerId)}" aria-label="View details: ${esc(r.title || 'Untitled image')}">${img(r.thumb, r.title, ratio)}</button><div class="ov"></div><div class="tl" aria-hidden="true">${esc(r.title)}</div>
     <div class="tr">
-      <button class="savebtn ${saved ? 'saved' : 'primary'}" data-act="saveResult" data-pid="${esc(r.providerId)}" ${saved ? 'aria-pressed="true"' : ''}>${saved ? ic('check', 14) + 'Saved' : esc(saveLabel)}</button>
-      ${project ? `<button class="savebtn icon" data-act="saveResultTo" data-pid="${esc(r.providerId)}" data-menu-anchor aria-label="Save to a collection">${ic('down', 14)}</button>` : ''}
+      <button class="savebtn ${saved ? 'saved' : 'primary'}" data-act="saveResult" data-pid="${esc(r.providerId)}" aria-label="${saved ? 'Saved' : esc(saveLabel)}: ${esc(r.title || 'Untitled image')}" ${saved ? 'aria-pressed="true"' : ''}>${saved ? ic('check', 14) + 'Saved' : esc(saveLabel)}</button>
+      ${project ? `<button class="savebtn icon" data-act="saveResultTo" data-pid="${esc(r.providerId)}" data-menu-anchor aria-label="Save to a collection: ${esc(r.title || 'Untitled image')}">${ic('down', 14)}</button>` : ''}
     </div>
     ${r.licenseLabel ? `<div class="tlft"><span class="badge dark">${esc(r.licenseLabel)}</span></div>` : ''}
   </div>`;
 }
-export function refTile(r, { selectable = false, selected = false, marker = '' } = {}) {
-  if (!r.available) return `<div class="tile gone" data-act="openRef" data-id="${r.id}" role="button" tabindex="0">${ic('image', 28)}<div><b>No longer available</b><br>from ${esc(r.providerName || providerName())}<br><span class="xs">${esc(r.title || '')}</span></div></div>`;
-  const ratio = r.width && r.height ? `style="aspect-ratio:${r.width}/${r.height}"` : '';
-  return `<div class="tile ${selected ? 'selected' : ''}" data-act="${selectable ? 'toggleSel' : 'openRef'}" data-id="${r.id}" tabindex="0" role="button" aria-label="${esc(r.title)}">
-    ${img(r.thumb, r.title, ratio + ` data-colorize="${r.colors?.length ? '' : r.id}"`)}<div class="ov"></div><div class="tl">${esc(r.title || '')}</div>
-    ${selectable ? `<div class="sel">${selected ? ic('check', 14) : ''}</div>` : `<div class="tlft">${sourceBadge(r, 'dark')}${marker}</div>`}
+export function refTile(r, { selectable = false, selected = false, marker = '', eager = false } = {}) {
+  if (!r.available) return `<button type="button" class="tile gone" data-ratio="0.75" data-act="openRef" data-id="${r.id}">${ic('image', 28)}<div><b>No longer available</b><br>from ${esc(r.providerName || providerName())}<br><span class="xs">${esc(r.title || '')}</span></div></button>`;
+  const { ar, ratio: k } = shape(r); const ratio = `style="aspect-ratio:${ar}"` + (eager ? ' loading="eager" fetchpriority="high"' : '');
+  const title = r.title || 'Untitled image';
+  return `<div class="tile ${selected ? 'selected' : ''}" data-ratio="${k.toFixed(4)}">
+    <button type="button" class="tile-open" data-act="${selectable ? 'toggleSel' : 'openRef'}" data-id="${r.id}" ${selectable ? `aria-pressed="${selected}" aria-label="Select: ${esc(title)}"` : `aria-label="View details: ${esc(title)}"`}>${img(r.thumb, r.title, ratio + ` data-colorize="${r.colors?.length ? '' : r.id}"`)}</button><div class="ov"></div><div class="tl" aria-hidden="true">${esc(r.title || '')}</div>
+    ${selectable ? `<div class="sel" aria-hidden="true">${selected ? ic('check', 14) : ''}</div>` : `<div class="tlft">${sourceBadge(r, 'dark')}${marker}</div>`}
   </div>`;
 }
 
@@ -111,12 +115,13 @@ export function detailHTML(r, { mode = 'project', note = '', usedIn = null, acti
     ? `<div class="banner ok" style="margin:0">${ic('check', 18)}<div class="small">Uploaded by you. You confirmed you have the right to use it.</div></div>`
     : r.licenseLabel ? `<div class="banner" style="margin:0">${ic('info', 18)}<div class="small"><b>${esc(r.licenseLabel)}</b>${r.commercial ? ' · commercial use allowed under the licence terms' : ' · non-commercial licence'}. Check the licence and credit the creator before using this image outside ATLAS.${r.licenseUrl ? ` <a class="link" href="${esc(r.licenseUrl)}" target="_blank" rel="noopener">Read the licence</a>` : ''}</div></div>`
     : `<div class="banner warn" style="margin:0">${ic('alert', 18)}<div class="small">Usage information not provided. Check the source before using this image.</div></div>`;
-  return `<div class="drawer" role="dialog" aria-modal="true" aria-label="${esc(r.title)}">
+  return `<div class="drawer" role="dialog" aria-modal="true" aria-labelledby="detail-title" tabindex="-1">
+    <button class="btn icon drawer-x" data-close aria-label="Close details">${ic('x', 20)}</button>
     <div class="detail">
       <div class="img">${r.available ? `<img src="${esc(r.source === 'upload' ? r.imageUrl : r.thumb)}" alt="${esc(r.title)}">` : `<div style="color:#aaa;text-align:center">${ic('image', 40)}<p>No longer available from ${esc(r.providerName)}</p></div>`}</div>
       <div class="meta">
-        <div class="row between"><div class="row">${sourceBadge(r)}${r.licenseLabel ? `<span class="badge">${esc(r.licenseLabel)}</span>` : ''}</div><button class="btn ghost sm icon" data-close aria-label="Close">${ic('x', 18)}</button></div>
-        <div><h2 class="h2">${esc(r.title || 'Untitled')}</h2>${r.creator ? `<div class="muted small">by ${r.creatorUrl ? `<a href="${esc(r.creatorUrl)}" target="_blank" rel="noopener">${esc(r.creator)}</a>` : esc(r.creator)}</div>` : ''}</div>
+        <div class="row between"><div class="row">${sourceBadge(r)}${r.licenseLabel ? `<span class="badge">${esc(r.licenseLabel)}</span>` : ''}</div><button class="btn ghost sm icon meta-x" data-close aria-label="Close details">${ic('x', 18)}</button></div>
+        <div><h2 class="h2" id="detail-title">${esc(r.title || 'Untitled')}</h2>${r.creator ? `<div class="muted small">by ${r.creatorUrl ? `<a href="${esc(r.creatorUrl)}" target="_blank" rel="noopener">${esc(r.creator)}</a>` : esc(r.creator)}</div>` : ''}</div>
         ${actions}
         ${usage}
         <dl class="kv">
@@ -126,14 +131,14 @@ export function detailHTML(r, { mode = 'project', note = '', usedIn = null, acti
           ${r.tags?.length ? `<dt>Tags</dt><dd>${r.tags.slice(0, 8).map(esc).join(', ')}</dd>` : ''}
         </dl>
         ${r.colors?.length ? `<div><div class="label" style="margin-bottom:8px">Colours</div><div class="palette">${r.colors.map(c => `<i style="background:${c}" title="${c}"></i>`).join('')}</div></div>` : ''}
-        ${mode === 'project' ? `<div class="field" style="margin:0"><label for="ref-note">Note for this project</label><textarea class="textarea" id="ref-note" data-ref="${r.id}" placeholder="Why does this image matter?">${esc(note)}</textarea><span class="saving" id="note-state"></span></div>` : ''}
+        ${mode === 'project' ? `<div class="field" style="margin:0"><label for="ref-note">Note for this project</label><textarea class="textarea" id="ref-note" data-ref="${r.id}" placeholder="Why does this image matter?">${esc(note)}</textarea><span class="saving" id="note-state" role="status"></span></div>` : ''}
         ${r.source === 'upload' && mode !== 'preview' ? `<div class="field" style="margin:0"><label for="ref-credit">Credit or source note</label><input class="input" id="ref-credit" data-ref="${r.id}" value="${esc(r.creditNote || '')}" placeholder="e.g. Photo by me, or the original photographer"><span class="hint">Included in exported credits.</span></div>` : ''}
         ${usedIn ? `<div><div class="label" style="margin-bottom:6px">Used in</div><div class="small">${[...usedIn.projects.map(p => `<a class="link" href="/p/${p.id}/inspiration/saved">${esc(p.title)}</a>`), ...usedIn.collections.map(c => `<a class="link" href="/collections/${c.id}">${esc(c.name)}</a>`)].join(' · ') || '<span class="muted">Nothing yet</span>'}</div></div>` : ''}
       </div>
     </div></div>`;
 }
 export function openDrawer(html, onClose) {
-  openOverlay(`<div class="scrim" data-scrim style="place-items:stretch;padding:0"></div>${html}`, { onClose });
+  openOverlay(`<div class="scrim" data-scrim style="place-items:stretch;padding:0"></div>${html}`, { onClose, history: true }); // Back closes the drawer
   const note = $('#ref-note'); if (note) {
     let t; note.addEventListener('input', () => { $('#note-state').textContent = 'Saving…'; clearTimeout(t); t = setTimeout(async () => {
       try { await api(`/api/projects/${S.project.project.id}/refs/${note.dataset.ref}`, { method: 'PATCH', body: { note: note.value } }); const r = S.project.refs.find(x => x.id === note.dataset.ref); if (r) r.note = note.value; $('#note-state') && ($('#note-state').textContent = 'Saved'); }
@@ -168,13 +173,11 @@ async function processQueue() {
   while ((it = uploads.items.slice().reverse().find(x => x.status === 'queued'))) {
     it.status = 'processing'; notify();
     const t = await makeThumb(it.file); it.preview = t.preview;
-    const fd = new FormData(); fd.append('file', it.file, it.name); if (t.blob) fd.append('thumb', t.blob, 'thumb.jpg');
-    fd.append('colors', JSON.stringify(t.colors || [])); if (t.width) { fd.append('width', t.width); fd.append('height', t.height); }
-    if (uploads.rightsOk || S.user.prefs?.rightsConfirmedAt) fd.append('rightsConfirmed', '1');
-    for (const [k, v] of Object.entries(it.dest)) if (['projectId', 'collectionId'].includes(k)) fd.append(k, v);
+    const rights = !!(uploads.rightsOk || S.user.prefs?.rightsConfirmedAt);
     it.status = 'uploading'; notify();
     try {
-      const res = await xhrUpload(fd, (p) => { it.progress = p; notify(); });
+      const onProgress = (p) => { it.progress = p; notify(); };
+      const res = S.cfg?.uploads === 'direct' ? await directUpload(it, t, rights, onProgress) : await xhrUpload(formFor(it, t, rights), onProgress);
       it.status = res.duplicate || res.already ? 'duplicate' : 'added'; it.ref = res.ref; it.result = res;
       if (!S.user.prefs?.rightsConfirmedAt) S.user.prefs = { ...(S.user.prefs || {}), rightsConfirmedAt: Date.now() };
     } catch (e) { it.status = e.status === 415 ? 'unsupported' : e.status === 413 ? 'too_large' : 'failed'; it.error = e.message; }
@@ -190,6 +193,26 @@ async function processQueue() {
     else toast(`${added} of ${total} added to ${where}. Review the queue for details.`, { error: added === 0 });
     uploads.onBatch?.(done);
   }
+}
+function formFor(it, t, rights) {
+  const fd = new FormData(); fd.append('file', it.file, it.name); if (t.blob) fd.append('thumb', t.blob, 'thumb.jpg');
+  fd.append('colors', JSON.stringify(t.colors || [])); if (t.width) { fd.append('width', t.width); fd.append('height', t.height); }
+  if (rights) fd.append('rightsConfirmed', '1');
+  for (const [k, v] of Object.entries(it.dest)) if (['projectId', 'collectionId'].includes(k)) fd.append(k, v);
+  return fd;
+}
+// Hosted on Vercel: the image goes straight from the browser to ATLAS's private file store (with a one-file
+// permission from the server), then the server checks it and adds it to the library.
+const toBase64 = (blob) => new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1] || null); r.onerror = () => resolve(null); r.readAsDataURL(blob); });
+async function directUpload(it, t, rights, onProgress) {
+  const tok = await api('/api/refs/upload/token', { method: 'POST', body: { name: it.name, size: it.file.size, type: it.file.type, rightsConfirmed: rights } });
+  try {
+    const { put } = await import('/vendor/blob-client.js');
+    await put(tok.pathname, it.file, { access: 'private', token: tok.token, contentType: it.file.type, multipart: it.file.size > 8 * 1024 * 1024, onUploadProgress: (e) => onProgress(Math.min(99, Math.round(e.percentage))) });
+  } catch (e) { throw new ApiError(0, { error: 'Upload failed. Check your connection.' }); }
+  const dest = Object.fromEntries(Object.entries(it.dest).filter(([k]) => ['projectId', 'collectionId'].includes(k)));
+  const res = await api('/api/refs/upload/complete', { method: 'POST', body: { pathname: tok.pathname, name: it.name, thumb: t.blob ? await toBase64(t.blob) : null, colors: t.colors || [], width: t.width || null, height: t.height || null, rightsConfirmed: rights, ...dest } });
+  onProgress(100); return res;
 }
 function xhrUpload(fd, onProgress) {
   return new Promise((resolve, reject) => {
@@ -207,10 +230,14 @@ export function queueHTML(filter) {
   return `<div class="queue">${items.map(it => `<div class="qrow ${['failed', 'unsupported', 'too_large'].includes(it.status) ? 'err' : ''}">
     <div class="qt">${it.preview ? `<img src="${it.preview}" alt="">` : ''}</div>
     <div class="grow"><div class="row between"><b class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.name)}</b><span class="xs ${it.status === 'added' ? '' : 'muted'}">${it.status === 'added' ? ic('check', 14) : ''} ${label[it.status]}</span></div>
-      ${it.error ? `<div class="err-text xs">${esc(it.error)}</div>` : ''}${it.status === 'uploading' ? `<div class="progress"><i style="width:${it.progress}%"></i></div>` : ''}</div>
+      ${it.error ? `<div class="err-text xs">${esc(it.error)}</div>` : ''}${it.status === 'uploading' ? `<div class="progress" role="progressbar" aria-label="Uploading ${esc(it.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${it.progress}"><i style="width:${it.progress}%"></i></div>` : ''}</div>
     ${it.status === 'failed' ? `<button class="btn sm" data-act="retryUpload" data-id="${it.id}">Retry</button>` : ''}</div>`).join('')}</div>`;
 }
-act({ retryUpload: (d) => retryUpload(d.id) });
+act({
+  retryUpload: (d) => retryUpload(d.id),
+  // Keyboard route into the drop zone: the visible "browse" button opens the file picker.
+  browseFiles: () => $('#file-in')?.click(),
+});
 export function bindDrop(el, onFiles) {
   if (!el) return;
   ['dragenter', 'dragover'].forEach(ev => el.addEventListener(ev, (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); el.classList.add('over'); } }));
@@ -219,6 +246,22 @@ export function bindDrop(el, onFiles) {
 }
 export function dropZone(destName) {
   return `<label class="drop" id="dropzone"><input type="file" id="file-in" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
-    <div class="ei">${ic('upload', 26)}</div><h3 class="h3">Drop images here or <span class="link">browse</span></h3>
+    <div class="ei">${ic('upload', 26)}</div><h3 class="h3">Drop images here or <button type="button" class="link" data-act="browseFiles" aria-label="Browse for images to upload">browse</button></h3>
     <p class="muted small" style="margin:6px 0 0">Adding to <b>${esc(destName)}</b> · JPG, PNG, WebP or GIF · up to ${S.cfg.uploadLimitMb} MB each</p></label>`;
+}
+
+// ---------- masonry ----------
+// Masonry in reading order: a CSS grid with 4px rows in which each tile spans the rows its image needs. Grid auto-placement
+// fills left to right, so the visual order follows the content (and keyboard) order, and appending a page ("Load more")
+// never moves the tiles above it. Spans are recalculated when the grid's width changes.
+const ROW = 4; let masonryRO = null;
+function sizeMasonry(m) {
+  const first = m.firstElementChild; const w = first?.getBoundingClientRect().width; if (!w) return;
+  const gap = parseFloat(getComputedStyle(m).getPropertyValue('--mgap')) || 0; // vertical space between tiles
+  for (const el of m.children) el.style.gridRowEnd = `span ${Math.ceil((w * (parseFloat(el.dataset.ratio) || 0.75) + gap) / ROW)}`;
+}
+export function layoutMasonry(root = document) {
+  masonryRO ??= new ResizeObserver((entries) => entries.forEach(e => sizeMasonry(e.target)));
+  masonryRO.disconnect();
+  $$('.masonry', root).forEach(m => { sizeMasonry(m); masonryRO.observe(m); });
 }

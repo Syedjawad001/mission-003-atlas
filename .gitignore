@@ -9,6 +9,10 @@ data/
 .env
 .env.*
 !.env.example
+.vercel/
+
+# Build output (npm run build): GSAP and the Blob upload client, regenerated on every Vercel deploy
+app/public/vendor/
 
 # Runtime and temporary files
 *.log

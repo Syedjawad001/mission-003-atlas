@@ -3,3 +3,6 @@ data
 .env
 tests
 *.log
+
+.vercel
+public/vendor

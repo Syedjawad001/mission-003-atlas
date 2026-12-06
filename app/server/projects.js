@@ -1,9 +1,9 @@
 // Project state assembly, staleness and reference helpers.
-import path from 'node:path';
 import fs from 'node:fs';
 import { one, all, run, json } from './db.js';
 import { config } from './config.js';
-import { licenseLabel, commercialOk, providerName, cachedThumbFile } from './provider.js';
+import { licenseLabel, commercialOk, providerName, cachedThumbFile, thumbnail } from './provider.js';
+import { storage } from './storage.js';
 
 export function refView(r, extra = {}) {
   const isUp = r.source === 'upload';
@@ -18,14 +18,18 @@ export function refView(r, extra = {}) {
   };
 }
 
-// Path of an image file the server can read (for the AI engine).
-export function refThumbPath(r) {
+// Path of an image file the server can read (for the AI engine): the small thumbnail when there is one.
+// Provider images come from the thumbnail cache (fetched if this server instance doesn't have them yet);
+// uploads come from storage (on Vercel, a /tmp copy of the private blob).
+export async function refThumbPath(r) {
   if (r.source === 'upload') {
-    const f = path.join(config.dataDir, 'thumbs', r.thumb_name || '');
-    if (r.thumb_name && fs.existsSync(f)) return { thumbPath: f, thumbType: 'image/jpeg' };
-    const o = path.join(config.dataDir, 'uploads', r.file_name || '');
-    return { thumbPath: o, thumbType: r.mime };
+    const s = storage();
+    const t = r.thumb_name && await s.localPath('thumbs', r.thumb_name).catch(() => null);
+    if (t) return { thumbPath: t, thumbType: 'image/jpeg' };
+    const o = r.file_name && await s.localPath('uploads', r.file_name).catch(() => null);
+    return { thumbPath: o || null, thumbType: r.mime };
   }
+  if (r.available) await thumbnail(r.provider_id).catch(() => {});
   const f = cachedThumbFile(r.provider, r.provider_id);
   return { thumbPath: f, thumbType: fs.existsSync(f + '.type') ? fs.readFileSync(f + '.type', 'utf8') : 'image/jpeg' };
 }
@@ -52,8 +56,8 @@ export function staleReasons(project, rows, snap) {
   return reasons;
 }
 
-function outputs(pid, kind, project, rows) {
-  const list = all('SELECT * FROM ai_outputs WHERE project_id = ? AND kind = ? ORDER BY created_at DESC', pid, kind);
+async function outputs(pid, kind, project, rows) {
+  const list = await all('SELECT * FROM ai_outputs WHERE project_id = ? AND kind = ? ORDER BY created_at DESC', pid, kind);
   const pick = (st) => {
     const o = list.find(x => x.status === st); if (!o) return null;
     const snap = json(o.snapshot, null);
@@ -62,15 +66,27 @@ function outputs(pid, kind, project, rows) {
   return { current: pick('current'), draft: pick('draft'), previous: pick('previous') };
 }
 
-export function projectState(project) {
-  const rows = projectRefs(project.id);
-  const sections = all('SELECT * FROM sections WHERE project_id = ? ORDER BY position', project.id);
+// A running job older than the job deadline (plus a margin) was interrupted: its function ended without
+// recording a result. It is shown as failed so the person can try again.
+export const STALE_JOB_ERROR = 'This took too long. Please try again.';
+export const staleCutoff = () => Date.now() - config.jobDeadlineMs - 30e3;
+const isStale = (j) => j.status === 'running' && j.created_at <= staleCutoff();
+/** Records interrupted jobs as failed (only if they are still 'running', so a finished result is never overwritten). */
+export async function expireStaleJobs(where, ...args) {
+  await run(`UPDATE jobs SET status = 'failed', error = ?, finished_at = ? WHERE status = 'running' AND created_at <= ? AND ${where}`, STALE_JOB_ERROR, Date.now(), staleCutoff(), ...args);
+}
+
+export async function projectState(project) {
+  const rows = await projectRefs(project.id);
+  const sections = await all('SELECT * FROM sections WHERE project_id = ? ORDER BY position', project.id);
   const refs = rows.map(r => refView(r, { note: r.pr_note, addedAt: r.pr_created, sectionId: r.section_id || null, position: r.bi_pos, caption: r.caption || '' }));
   const board = sections.map(s => ({ id: s.id, name: s.name, note: s.note, items: refs.filter(r => r.sectionId === s.id).sort((a, b) => a.position - b.position).map(r => r.id) }));
-  const insights = outputs(project.id, 'insights', project, rows);
-  const direction = outputs(project.id, 'direction', project, rows);
+  const insights = await outputs(project.id, 'insights', project, rows);
+  const direction = await outputs(project.id, 'direction', project, rows);
   if (direction.current && insights.current && direction.current.sourceId && direction.current.sourceId !== insights.current.id) direction.current.insightsChanged = true;
-  const jobs = all("SELECT id, kind, status, error, created_at FROM jobs WHERE project_id = ? AND (status = 'running' OR finished_at > ?) ORDER BY created_at DESC", project.id, Date.now() - 60e3);
+  const jobSql = "SELECT id, kind, status, error, created_at FROM jobs WHERE project_id = ? AND (status = 'running' OR finished_at > ?) ORDER BY created_at DESC";
+  let jobs = await all(jobSql, project.id, Date.now() - 60e3);
+  if (jobs.some(isStale)) { await expireStaleJobs('project_id = ?', project.id); jobs = await all(jobSql, project.id, Date.now() - 60e3); }
   return {
     project: { id: project.id, title: project.title, brief: json(project.brief, {}), briefRev: project.brief_rev, suggestions: json(project.suggestions, null), createdAt: project.created_at, updatedAt: project.updated_at },
     refs, board, insights, direction, jobs,
@@ -78,5 +94,5 @@ export function projectState(project) {
   };
 }
 
-export function touch(pid) { run('UPDATE projects SET updated_at = ? WHERE id = ?', Date.now(), pid); }
+export async function touch(pid) { await run('UPDATE projects SET updated_at = ? WHERE id = ?', Date.now(), pid); }
 export const ownProject = (user, pid) => one('SELECT * FROM projects WHERE id = ? AND user_id = ?', pid, user.id);

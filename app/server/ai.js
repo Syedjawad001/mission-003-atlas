@@ -7,7 +7,7 @@ import { config } from './config.js';
 export const aiEnabled = () => !!config.anthropicKey;
 export const engineName = () => (aiEnabled() ? 'claude' : 'offline');
 let client = null;
-const getClient = () => (client ||= new Anthropic({ apiKey: config.anthropicKey, maxRetries: 2, timeout: 180000 }));
+const getClient = () => (client ||= new Anthropic({ apiKey: config.anthropicKey, maxRetries: config.aiRetries, timeout: config.aiTimeoutMs }));
 
 export class AIError extends Error {
   constructor(kind, message) { super(message); this.kind = kind; }
